@@ -1755,7 +1755,7 @@ window.DOC_METHOD_ASSETS={};
   const NS = 'http://www.w3.org/2000/svg';
   const svg = root.querySelector('.gs-stage');
   const DATA = JSON.parse(root.querySelector('script.gs-data').textContent);
-  const HOLD = 1.8;
+  const HOLD = 1.8, RATE = 1.25;      // RATE: timeline seconds per second
   const AREA = { cx: 862, cy: 338, w: 780, h: 596 };
   const INK = '#24272b', RED = '#c2412d', BLUE = '#2d5b9a', HL = '#ffe36e', GREY = '#5b6068';
   const GEN_STEPS = [
@@ -2515,7 +2515,7 @@ window.DOC_METHOD_ASSETS={};
       it.last = -1;
     });
   }
-  let T = 0, playing = false, lastNow = 0, raf = 0, ci = 0, si = -1, token = 0, chips = [];
+  let T = 0, playing = false, want = true, seen = false, lastNow = 0, raf = 0, ci = 0, si = -1, token = 0, chips = [];
   function render(t) {
     for (const it of items) {
       if (it.k === 'auto') { if (t <= it.a) continue; classify(it); }
@@ -2565,12 +2565,12 @@ window.DOC_METHOD_ASSETS={};
       if (my !== token) return;
       if (c.kind === 'dg009') buildDG009(c, txt); else buildGen(c);
       prep(); range.max = END; makeChips(); render(0);
-      if (play) setPlaying(true);
+      if (play && seen) setPlaying(true);
     });
   }
   function tick(now) {
     if (!playing) return;
-    T += (now - lastNow) / 1000; lastNow = now;
+    T += Math.min(.1, (now - lastNow) / 1000) * RATE; lastNow = now;   // a tab that was in the background goes on where it was
     if (T >= END + HOLD) { setPlaying(false); select((ci + 1) % DATA.cases.length, true); return; }
     render(T);
     raf = requestAnimationFrame(tick);
@@ -2586,23 +2586,27 @@ window.DOC_METHOD_ASSETS={};
   const tabs = DATA.cases.map((c, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'gs-tab';
     b.innerHTML = `<img alt="" loading="lazy" src="${c.thumb || c.base}"><span><b>${c.tab}</b><small>${c.doc} · ${c.title}</small></span>`;
-    b.onclick = () => select(i, true); root.querySelector('.gs-tabs').appendChild(b); return b;
+    b.onclick = () => { want = true; select(i, true); }; root.querySelector('.gs-tabs').appendChild(b); return b;
   });
-  playBtn.onclick = () => { if (!playing && T >= END) T = 0; setPlaying(!playing); };
+  playBtn.onclick = () => { if (!playing && T >= END) T = 0; want = !playing; setPlaying(want); };
   range.oninput = () => { T = +range.value; render(T); };
-  root.querySelector('.sk-open').onclick = e => { if (window.DG_SHOW_DOC) { setPlaying(false); window.DG_SHOW_DOC(DATA.cases[ci].doc, e.currentTarget); } };
+  root.querySelector('.sk-open').onclick = e => { if (window.DG_SHOW_DOC) { want = false; setPlaying(false); window.DG_SHOW_DOC(DATA.cases[ci].doc, e.currentTarget); } };
   root.__info = () => ({ end: END, steps: STEPS.map(x => [x.n, +x.t.toFixed(2)]) });
   root.__seek = (i, t) => (i !== ci || !world ? select(i, false) : Promise.resolve()).then(() => { T = t; render(T); });
 
   const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let started = false, ready = null;
-  const start = () => (document.fonts ? Promise.all([document.fonts.load('16px Kalam'), document.fonts.load('700 16px Kalam')]) : Promise.resolve()).then(() => select(0, false)).then(() => { root.dataset.ready = 'true'; });
-  const io = new IntersectionObserver(es => es.forEach(e => {
-    if (e.isIntersecting && !ready) ready = start();
-    if (e.intersectionRatio >= .35 && !started) { started = true; ready.then(() => { if (reduce) { T = END; render(T); } else setPlaying(true); }); }
-    else if (e.intersectionRatio < .1 && playing) setPlaying(false);
-  }), { rootMargin: '400px 0px', threshold: [0, .1, .35] });
-  io.observe(root);
+  let ready = null;
+  const start = () => (document.fonts ? Promise.all([document.fonts.load('16px Kalam'), document.fonts.load('700 16px Kalam')]) : Promise.resolve()).then(() => select(0, false)).then(() => {
+    root.dataset.ready = 'true';
+    if (reduce) { want = false; T = END; render(T); } else if (want && seen) setPlaying(true);
+  });
+  // loaded before it comes into view; plays whenever it is in view, unless the reader paused it
+  new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !ready) ready = start(); }, { rootMargin: '1200px 0px' }).observe(root);
+  new IntersectionObserver(es => {
+    const r = es[es.length - 1].intersectionRatio;
+    if (r >= .2) seen = true; else if (r < .05) seen = false; else return;
+    if (!seen) { if (playing) setPlaying(false); } else if (want && !playing && world && root.dataset.ready === 'true') setPlaying(true);
+  }, { threshold: [0, .05, .2] }).observe(root);
 })();
 </script>
 </body>
